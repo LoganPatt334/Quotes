@@ -1,0 +1,434 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Delinquent Quote Analysis{% endblock %}
+{% block content %}
+
+<!-- Top Bar: Upload selector -->
+<div class="flex items-center justify-between mb-6">
+    <h1 class="text-2xl font-bold text-walmart-blue">⚡ Delinquent Quote Analysis</h1>
+    <div class="flex items-center gap-3">
+        <select onchange="if(this.value) window.location.href='/dashboard/'+this.value"
+                class="border border-walmart-gray-50 rounded-md px-3 py-2 text-sm
+                       focus:ring-2 focus:ring-walmart-blue focus:outline-none"
+                aria-label="Select upload to view">
+            {% for u in uploads %}
+            <option value="{{ u.id }}" {% if u.id == upload_id %}selected{% endif %}>
+                {{ u.filename }} ({{ u.row_count }} quotes)
+            </option>
+            {% endfor %}
+        </select>
+        <a href="/dashboard/{{ upload_id }}/export{% if selected_supplier %}?supplier={{ selected_supplier }}{% endif %}" 
+           target="_blank"
+           class="bg-walmart-green text-white px-4 py-2 rounded-md text-sm font-semibold
+                  hover:bg-green-700 transition-colors flex items-center gap-2">
+            📤 Share
+        </a>
+        <a href="/" class="bg-walmart-blue text-white px-4 py-2 rounded-md text-sm font-semibold
+                         hover:bg-walmart-blue-hover transition-colors">
+            📤 New Upload
+        </a>
+    </div>
+</div>
+
+<!-- Supplier Filter -->
+{% set filter_action = '/dashboard/' + upload_id|string %}
+{% include 'partials/supplier_filter.html' %}
+
+<!-- Insights Banner -->
+<div class="card mb-6 border-l-4 border-walmart-blue bg-blue-50">
+    <h2 class="font-bold text-lg text-walmart-blue mb-2">🔍 Key Insights</h2>
+    <ul class="space-y-1 text-sm">
+        {% for insight in insights %}
+        <li>{{ insight }}</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<!-- Health Score + KPIs -->
+<div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
+    <!-- Health Score -->
+    <div class="card col-span-1 flex flex-col items-center justify-center text-center">
+        <span class="text-xs font-semibold uppercase tracking-wide text-walmart-gray-100 mb-1">Health Score</span>
+        <span class="text-5xl font-black
+            {% if health.color == 'green' %}text-walmart-green
+            {% elif health.color == 'spark' %}text-yellow-500
+            {% elif health.color == 'orange' %}text-orange-500
+            {% else %}text-walmart-red{% endif %}
+        ">{{ health.score }}</span>
+        <span class="text-sm font-semibold mt-1
+            {% if health.color == 'green' %}text-walmart-green
+            {% elif health.color == 'spark' %}text-yellow-600
+            {% elif health.color == 'orange' %}text-orange-600
+            {% else %}text-walmart-red{% endif %}
+        ">{{ health.grade }}</span>
+    </div>
+    <!-- KPI Cards -->
+    <div class="card text-center">
+        <span class="text-xs font-semibold uppercase tracking-wide text-walmart-gray-100">Total Delinquent</span>
+        <p class="text-3xl font-bold text-walmart-red mt-1">{{ summary.total }}</p>
+    </div>
+    <div class="card text-center">
+        <span class="text-xs font-semibold uppercase tracking-wide text-walmart-gray-100">Avg Days Overdue</span>
+        <p class="text-3xl font-bold text-walmart-blue mt-1">{{ summary.avg_overdue | round(1) if summary.avg_overdue else 0 }}</p>
+    </div>
+    <div class="card text-center">
+        <span class="text-xs font-semibold uppercase tracking-wide text-walmart-gray-100">Suppliers</span>
+        <p class="text-3xl font-bold text-walmart-blue mt-1">{{ summary.unique_suppliers }}</p>
+    </div>
+    <div class="card text-center">
+        <span class="text-xs font-semibold uppercase tracking-wide text-walmart-gray-100">Stores Affected</span>
+        <p class="text-3xl font-bold text-walmart-blue mt-1">{{ summary.unique_stores }}</p>
+    </div>
+</div>
+
+<!-- Charts Row 1: Overdue Buckets + Supplier Bar -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <div class="card">
+        <h3 class="font-bold text-walmart-blue mb-3">📊 Overdue Severity Distribution</h3>
+        <div style="height: 300px;">
+            <canvas id="bucketsChart"></canvas>
+        </div>
+    </div>
+    <div class="card">
+        <h3 class="font-bold text-walmart-blue mb-3">🏢 Delinquent Quotes by Supplier</h3>
+        <div style="height: 300px;">
+            <canvas id="supplierChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- Charts Row 2: Category Donut + State Bar -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <div class="card">
+        <h3 class="font-bold text-walmart-blue mb-3">📁 By Category</h3>
+        <div style="height: 300px;">
+            <canvas id="categoryChart"></canvas>
+        </div>
+    </div>
+    <div class="card">
+        <h3 class="font-bold text-walmart-blue mb-3">🗺️ Top States by Delinquent Quotes</h3>
+        <div style="height: 300px;">
+            <canvas id="stateChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- PM Breakdown -->
+<div class="card mb-6">
+    <h3 class="font-bold text-walmart-blue mb-3">👤 Project Manager Breakdown</h3>
+    <div style="height: 300px;">
+        <canvas id="pmChart"></canvas>
+    </div>
+</div>
+
+<!-- Buyer Breakdown -->
+{% if show_buyers %}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <div class="card">
+        <h3 class="font-bold text-walmart-blue mb-3">💼 Delinquent Quotes by Buyer</h3>
+        <div style="height: 300px;">
+            <canvas id="buyerChart"></canvas>
+        </div>
+    </div>
+    <div class="card overflow-x-auto">
+        <h3 class="font-bold text-walmart-blue mb-3">💼 Buyer Detail</h3>
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b-2 border-walmart-blue text-left">
+                    <th class="pb-2 pr-2">Buyer</th>
+                    <th class="pb-2 pr-2 text-right">Quotes</th>
+                    <th class="pb-2 pr-2 text-right">Avg Days</th>
+                    <th class="pb-2 text-right">Suppliers</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in buyers %}
+                <tr class="border-b border-walmart-gray-50 hover:bg-blue-50">
+                    <td class="py-2 pr-2 font-medium">{{ b.buyer }}</td>
+                    <td class="py-2 pr-2 text-right">
+                        <span class="inline-block bg-walmart-blue text-white text-xs px-2 py-0.5 rounded-full">{{ b.count }}</span>
+                    </td>
+                    <td class="py-2 pr-2 text-right
+                        {% if b.avg_days > 60 %}text-walmart-red font-bold
+                        {% elif b.avg_days > 30 %}text-orange-500 font-semibold
+                        {% else %}text-walmart-green{% endif %}
+                    ">{{ b.avg_days }}</td>
+                    <td class="py-2 text-right">{{ b.supplier_count }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<!-- Tables: Supplier Detail + Repeat Offenders -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <div class="card overflow-x-auto">
+        <h3 class="font-bold text-walmart-blue mb-3">📝 Supplier Detail</h3>
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b-2 border-walmart-blue text-left">
+                    <th class="pb-2 pr-2">Supplier</th>
+                    <th class="pb-2 pr-2 text-right">Count</th>
+                    <th class="pb-2 pr-2 text-right">Avg Days</th>
+                    <th class="pb-2 text-right">Max Days</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in suppliers %}
+                <tr class="border-b border-walmart-gray-50 hover:bg-blue-50">
+                    <td class="py-2 pr-2 font-medium">{{ s.supplier_name }}</td>
+                    <td class="py-2 pr-2 text-right">
+                        <span class="inline-block bg-walmart-red text-white text-xs px-2 py-0.5 rounded-full">{{ s.count }}</span>
+                    </td>
+                    <td class="py-2 pr-2 text-right">{{ s.avg_days }}</td>
+                    <td class="py-2 text-right font-semibold
+                        {% if s.max_days > 60 %}text-walmart-red{% elif s.max_days > 30 %}text-orange-500{% else %}text-walmart-green{% endif %}
+                    ">{{ s.max_days }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="card overflow-x-auto">
+        <h3 class="font-bold text-walmart-blue mb-3">🔁 Repeat Offenders (All Uploads)</h3>
+        <p class="text-xs text-walmart-gray-100 mb-3">Suppliers appearing across multiple uploads with persistent delinquencies.</p>
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b-2 border-walmart-spark text-left">
+                    <th class="pb-2 pr-2">Supplier</th>
+                    <th class="pb-2 pr-2 text-right">Uploads</th>
+                    <th class="pb-2 pr-2 text-right">Total</th>
+                    <th class="pb-2 text-right">Avg Days</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in repeat_suppliers %}
+                <tr class="border-b border-walmart-gray-50 hover:bg-yellow-50">
+                    <td class="py-2 pr-2 font-medium">{{ r.supplier_name }}</td>
+                    <td class="py-2 pr-2 text-right">
+                        <span class="inline-block bg-walmart-spark text-walmart-gray-160 text-xs px-2 py-0.5 rounded-full font-semibold">{{ r.upload_appearances }}</span>
+                    </td>
+                    <td class="py-2 pr-2 text-right">{{ r.total_delinquent }}</td>
+                    <td class="py-2 text-right">{{ r.avg_days }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- PM Repeat Table -->
+<div class="card mb-6 overflow-x-auto">
+    <h3 class="font-bold text-walmart-blue mb-3">👥 PM Repeat Tracking (All Uploads)</h3>
+    <table class="w-full text-sm">
+        <thead>
+            <tr class="border-b-2 border-walmart-blue text-left">
+                <th class="pb-2 pr-2">Project Manager</th>
+                <th class="pb-2 pr-2 text-right">Upload Appearances</th>
+                <th class="pb-2 pr-2 text-right">Total Delinquent</th>
+                <th class="pb-2 text-right">Avg Days Overdue</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in repeat_pms %}
+            <tr class="border-b border-walmart-gray-50 hover:bg-blue-50">
+                <td class="py-2 pr-2 font-medium">{{ p.project_manager }}</td>
+                <td class="py-2 pr-2 text-right">
+                    <span class="inline-block bg-walmart-blue text-white text-xs px-2 py-0.5 rounded-full">{{ p.upload_appearances }}</span>
+                </td>
+                <td class="py-2 pr-2 text-right">{{ p.total_delinquent }}</td>
+                <td class="py-2 text-right">{{ p.avg_days }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<!-- Executive Summary -->
+<div class="card mb-6 border-l-4 border-walmart-spark bg-yellow-50">
+    <h2 class="font-bold text-lg text-walmart-spark-dark mb-2">💼 Executive Summary</h2>
+    <ul class="space-y-2 text-sm">
+        <li>📊 <strong>Volume:</strong> {{ summary.total }} delinquent quotes across {{ summary.unique_suppliers }} suppliers and {{ summary.unique_stores }} stores in {{ summary.unique_states }} states.</li>
+        <li>⏰ <strong>Severity:</strong> Average {{ summary.avg_overdue | round(1) if summary.avg_overdue else 0 }} days overdue (max: {{ summary.max_overdue }} days). Health score: <strong>{{ health.score }}/100 ({{ health.grade }})</strong>.</li>
+        <li>🎯 <strong>Concentration:</strong>
+            {% if suppliers|length > 0 %}
+                Top supplier ({{ suppliers[0].supplier_name }}) accounts for {{ ((suppliers[0].count / summary.total) * 100) | round(1) }}% of all delinquencies.
+            {% endif %}
+        </li>
+        <li>🔁 <strong>Action Items:</strong> Focus follow-up on suppliers with highest count and longest overdue periods. Escalate 60+ day items immediately.</li>
+    </ul>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+const WM_BLUE = '#0053e2';
+const WM_SPARK = '#ffc220';
+const WM_RED = '#ea1100';
+const WM_GREEN = '#2a8703';
+const PALETTE = [WM_BLUE, WM_SPARK, WM_RED, WM_GREEN, '#00a3e0', '#f47920', '#6d2077', '#009f4d', '#c4d600', '#84329b'];
+
+// Overdue Buckets - Doughnut
+new Chart(document.getElementById('bucketsChart'), {
+    type: 'doughnut',
+    data: {
+        labels: {{ buckets.keys() | list | tojson }},
+        datasets: [{
+            data: {{ buckets.values() | list | tojson }},
+            backgroundColor: [WM_GREEN, '#009f4d', WM_SPARK, '#f47920', WM_RED],
+            borderWidth: 2,
+            borderColor: '#fff'
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+            legend: { position: 'right' }
+        }
+    }
+});
+
+// Supplier Bar Chart
+new Chart(document.getElementById('supplierChart'), {
+    type: 'bar',
+    data: {
+        labels: {{ suppliers | map(attribute='supplier_name') | list | tojson }},
+        datasets: [{
+            label: 'Delinquent Quotes',
+            data: {{ suppliers | map(attribute='count') | list | tojson }},
+            backgroundColor: WM_BLUE,
+            borderRadius: 4
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: 'y',
+        plugins: { legend: { display: false } },
+        scales: {
+            x: { beginAtZero: true, grid: { color: '#e0e0e0' } },
+            y: {
+                ticks: {
+                    font: { size: 10 },
+                    callback: function(value) {
+                        let label = this.getLabelForValue(value);
+                        return label.length > 25 ? label.substr(0, 25) + '...' : label;
+                    }
+                }
+            }
+        }
+    }
+});
+
+// Category Donut
+new Chart(document.getElementById('categoryChart'), {
+    type: 'doughnut',
+    data: {
+        labels: {{ categories | map(attribute='category') | list | tojson }},
+        datasets: [{
+            data: {{ categories | map(attribute='count') | list | tojson }},
+            backgroundColor: PALETTE,
+            borderWidth: 2,
+            borderColor: '#fff'
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'right' } }
+    }
+});
+
+// State Bar Chart
+new Chart(document.getElementById('stateChart'), {
+    type: 'bar',
+    data: {
+        labels: {{ states | map(attribute='state') | list | tojson }},
+        datasets: [{
+            label: 'Delinquent Quotes',
+            data: {{ states | map(attribute='count') | list | tojson }},
+            backgroundColor: WM_SPARK,
+            borderRadius: 4
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+            x: { ticks: { font: { size: 10 } } },
+            y: { beginAtZero: true, grid: { color: '#e0e0e0' } }
+        }
+    }
+});
+
+// PM Chart
+new Chart(document.getElementById('pmChart'), {
+    type: 'bar',
+    data: {
+        labels: {{ pms | map(attribute='project_manager') | list | tojson }},
+        datasets: [
+            {
+                label: 'Delinquent Quotes',
+                data: {{ pms | map(attribute='count') | list | tojson }},
+                backgroundColor: WM_BLUE,
+                borderRadius: 4
+            },
+            {
+                label: 'Avg Days Overdue',
+                data: {{ pms | map(attribute='avg_days') | list | tojson }},
+                backgroundColor: WM_RED,
+                borderRadius: 4
+            }
+        ]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'top' } },
+        scales: {
+            x: { ticks: { font: { size: 10 } } },
+            y: { beginAtZero: true, grid: { color: '#e0e0e0' } }
+        }
+    }
+});
+
+// Buyer Chart
+{% if show_buyers and buyers %}
+new Chart(document.getElementById('buyerChart'), {
+    type: 'bar',
+    data: {
+        labels: {{ buyers | map(attribute='buyer') | list | tojson }},
+        datasets: [
+            {
+                label: 'Delinquent Quotes',
+                data: {{ buyers | map(attribute='count') | list | tojson }},
+                backgroundColor: WM_BLUE,
+                borderRadius: 4
+            },
+            {
+                label: 'Avg Days Overdue',
+                data: {{ buyers | map(attribute='avg_days') | list | tojson }},
+                backgroundColor: WM_SPARK,
+                borderRadius: 4
+            }
+        ]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: 'y',
+        plugins: { legend: { position: 'top' } },
+        scales: {
+            x: { beginAtZero: true, grid: { color: '#e0e0e0' } },
+            y: { ticks: { font: { size: 10 } } }
+        }
+    }
+});
+{% endif %}
+</script>
+{% endblock %}
